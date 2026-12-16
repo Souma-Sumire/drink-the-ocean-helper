@@ -45,8 +45,8 @@ function goldProgress(s,income) {
   return {gain,boost:1.1**gain,wait}
 }
 
-// 仅用于重置重建模拟：按低价优先补齐手动前置科技，并在达到目标产出时立即停步避免过冲。
-function manualBurst(s,before,rate,goal) {
+// 仅用于重置重建与跨科技协同评估：按低价优先补齐手动前置科技，并在达到目标产出时立即停步。
+function manualBurst(s,before,rate,goal,sale=1) {
   if(!s.active) return null
   const state=Object.assign({},s)
   let wallet=s.money, elapsed=0, cost=0, earned=0, gain=0, best=null
@@ -55,7 +55,7 @@ function manualBurst(s,before,rate,goal) {
     for(const upgrade of manualUpgrades){
       const [key,,max]=upgrade
       if(state[key]>=max || (key==='tool' && !s.toolOpen)) continue
-      const price=upgradePrice(upgrade,state[key])
+      const price=upgradePrice(upgrade,state[key])*sale
       if(!pick || price<pick.price) pick={key,price}
     }
     if(!pick) break
@@ -97,7 +97,7 @@ function rebuild(s,target,boost) {
       next.money-=dp
       next.discount++
     }
-    const data=calculate(next,true)
+    const data=calculate(next,true,false)
     if(data.income>=target*boost && data.income>target) {
       const deficit=Math.max(0,target*time-earned)
       return {time,catchUp:time+deficit/(data.income-target)}
@@ -196,7 +196,7 @@ function upgradePlan(s,before,rate,sale,upgrade) {
     planCost:c,planEarned:e,why}
 }
 
-function calculate(s,planAhead=true) {
+function calculate(s,planAhead=true,trimTop=true) {
   const rows = [], notes = []
   const sale = s.sale?.7:1
   const add = (name,price,gain,why,key,count=1) => {
@@ -260,10 +260,35 @@ function calculate(s,planAhead=true) {
   }
   const income=rate*perLitre
   if(planAhead){
+    const solo=new Map()
     for(const upgrade of manualUpgrades){
       const plan=upgradePlan(s,before,rate,sale,upgrade)
-      if(plan) reachable.push(plan)
+      if(plan) solo.set(upgrade[0],plan)
     }
+    // 当多科技协同路线的回报高于单项科技时，把协同路线中各项科技各自独立提权出榜。
+    const burst=trimTop ? manualBurst(s,before,rate,Infinity,sale) : null
+    if(burst){
+      const needed=manualUpgrades.filter(([key])=>burst.target[key]>s[key])
+      const maxSolo=Math.max(0,...needed.map(([key])=>solo.get(key)?.score||0))
+      if(needed.length>1 && burst.score>maxSolo){
+        const treeIncome=burst.planIncome
+        needed.forEach((upgrade,idx)=>{
+          const [key,name]=upgrade
+          const targetLvl=burst.target[key]
+          const firstCost=upgradePrice(upgrade,s[key])*sale
+          const wait=firstCost<=s.money ? 0 : (income>0 ? (firstCost-s.money)/income : Infinity)
+          const title=key==='tool'?'换到'+tools[targetLvl]:name+' '+targetLvl+' 级'
+          // 保持游戏商店顺序，避免同分抖动。
+          const score=burst.score*(1-idx*1e-6)
+          solo.set(key,{key,count:targetLvl-s[key],name:title,gain:treeIncome/perLitre,
+            income:treeIncome,cost:firstCost,wait,payback:burst.seconds,elapsed:burst.elapsed,
+            seconds:burst.seconds,score,target:targetLvl,planIncome:treeIncome,
+            planCost:burst.planCost,planEarned:burst.planEarned,synergy:true,
+            why:'手动科技协同路线（共 '+needed.length+' 项），升齐后总增产 +'+fmt(treeIncome/perLitre)+' 升/秒，约 '+fmt(burst.seconds)+' 秒回本。'})
+        })
+      }
+    }
+    for(const plan of solo.values()) reachable.push(plan)
   }
   let bestHelper=null
   for(const c of candidates){
@@ -336,6 +361,48 @@ function calculate(s,planAhead=true) {
     if(best) reachable.push(best)
   }
   reachable.sort((a,b)=>b.score-a.score || a.seconds-b.seconds)
+  // 若首推项为多步购买，前瞻模拟每买一步后是否仍稳居第一，被其他项反超时截断显示数量。
+  const top=reachable[0]
+  if(planAhead && trimTop && top && !top.synergy && top.target!=null && (top.key.startsWith('n') || manualUpgrades.some(([k])=>k===top.key))){
+    const isHelper=top.key.startsWith('n')
+    const start=s[top.key], total=top.target-start
+    if(total>1){
+      const helperIdx=isHelper?Number(top.key.slice(1)):-1
+      const c=isHelper?candidates.find(x=>x.i===helperIdx):null
+      const up=!isHelper?manualUpgrades.find(([k])=>k===top.key):null
+      let wallet=s.money, price=isHelper?c.first:0, streak=total
+      let nextTop=null
+      const sim=Object.assign({},s,{goldOpen:false})
+      for(let step=1;step<total;step++){
+        const p=isHelper?price:upgradePrice(up,start+step-1)*sale
+        wallet=Math.max(0,wallet-p)
+        if(isHelper) price*=1.14
+        sim[top.key]=start+step
+        sim.money=wallet
+        const after=calculate(sim,true,false).rows[0]
+        if(after && after.key!==top.key){
+          streak=step
+          nextTop=after.name
+          break
+        }
+      }
+      if(streak<total){
+        const endLevel=start+streak
+        if(isHelper){
+          top.name=helpers[helperIdx]+' × '+streak
+          top.planIncome=c.unit*perLitre*(group(endLevel)-group(start))
+          top.why='先买 '+streak+' 个（共 '+endLevel+' 个），之后优先买 '+nextTop+'。'
+        }else{
+          top.name=top.key==='tool'?'换到'+tools[endLevel]:up[1]+' '+endLevel+' 级'
+          const simState=Object.assign({},s,{[top.key]:endLevel})
+          top.planIncome=(personal(simState,s.walk).rate-before.rate)*perLitre
+          top.why='先升到 '+(top.key==='tool'?tools[endLevel]:endLevel+' 级')+'，之后优先买 '+nextTop+'。'
+        }
+        top.target=endLevel
+        top.count=Math.min(top.count,streak)
+      }
+    }
+  }
   return {rows:reachable,notes,rate,income,gold}
 }
 

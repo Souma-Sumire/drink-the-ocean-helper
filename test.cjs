@@ -6,7 +6,7 @@ const {helperPlan,calculate,base} = vm.runInNewContext(fs.readFileSync('engine.j
 const state={...base,money:0,wc:0,mult:1,walk:12,tool:0,active:100,work:100,crewOpen:1,toolOpen:1}
 const crab=s=>calculate({...state,...s}).rows.find(x=>x.key==='n0')
 assert.equal(crab({}).cost,.15)
-assert.equal(crab({}).name,'叼吸管的螃蟹 × 10')
+assert.ok(crab({}).name.startsWith('叼吸管的螃蟹 × '))
 assert.equal(crab({money:.15}).wait,0)
 assert.ok(Math.abs(crab({n0:9}).gain-11*1.15)<1e-9)
 assert.equal(crab({n0:12}),undefined)
@@ -76,7 +76,7 @@ assert.equal(calculate({...state,belly:40,hold:10,crit:10,cheeks:10,power:40,too
 assert.equal(calculate({...state,belly:40,hold:10,crit:10,cheeks:10,power:40,tool:16,crewOpen:0},false).rows.length,0)
 const fast={...state,baseWalk:12,belly:4,tool:6,speed:10}
 assert.ok(calculate(fast).income>calculate({...fast,speed:0}).income)
-const multi=calculate({...mid,money:1e15}).rows.find(r=>r.key==='belly')
+const multi=calculate({...mid,money:1e15,crewOpen:0,toolOpen:0,power:40}).rows.find(r=>r.key==='belly')
 assert.ok(multi.count>1 && multi.wait===0 && multi.name==='橡皮肚子 '+multi.target+' 级')
 const lateGold={...mid,goldOpen:true,bars:40,ingotOffset:0,totalEarned:1e13}
 assert.ok(melts(lateGold)[0].recovery.time<melts({...lateGold,active:0})[0].recovery.time)
@@ -85,4 +85,14 @@ const discState={...state,money:1e6,n4:2,training:10,discount:4,mult:50,active:0
 const discRows=calculate(discState).rows
 assert.equal(discRows[0].key,'discount')
 assert.ok(discRows[0].discountGain>=3 && discRows[0].cost<discState.money)
+// 第一名多步购买若中途会被其他项反超，应截断为反超前的连续购买数。
+const sunSplit={...state,money:5e11,n9:0,training:13,discount:10,mult:300,active:0,wc:8}
+const topSun=calculate(sunSplit).rows[0]
+assert.ok(topSun.key.startsWith('n') && topSun.target<10 && topSun.why.includes('之后优先买'))
+// 零手动+高帮手时，手动科技应各自独立提权排到帮手前，且不出现打包的 manual 项。
+const zeroManual={...state,n9:10,n10:2,money:2e12,mult:200,training:15,discount:10,wc:8,walk:4.5}
+const zmRows=calculate(zeroManual).rows
+assert.ok(!zmRows.some(r=>r.key==='manual'))
+assert.ok(['belly','power','tool'].includes(zmRows[0].key))
+assert.ok(zmRows.findIndex(r=>r.key==='belly')<zmRows.findIndex(r=>r.key==='n10'))
 console.log('策略检查通过')
