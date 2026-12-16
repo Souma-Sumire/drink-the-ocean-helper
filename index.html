@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>喝海策略助手 · Drink the Ocean</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#1d1d1f;--sub:#6e6e73;--line:#e5e5ea;--blue:#005fc7;--hover:#f5f5f7;--err:#d70015}
+@media(prefers-color-scheme:dark){:root{--bg:#1e1e1e;--fg:#f5f5f7;--sub:#a1a1a6;--line:#2e2e32;--blue:#409cff;--hover:#262629;--err:#ff6259}}
+body{margin:32px auto;padding:0 18px;max-width:840px;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;color:var(--fg);background:var(--bg);font-variant-numeric:tabular-nums}
+h1,h2{font-size:22px;line-height:1.3;margin:10px 0}h2{color:var(--blue)}
+p,small{color:var(--sub);font-size:14px;margin:7px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,136px),1fr));gap:12px;margin:12px 0}
+input,select{box-sizing:border-box;width:100%;font:inherit;border:1px solid var(--sub);background:var(--bg);color:inherit;border-radius:4px;padding:5px;height:36px}
+input:invalid,#error{color:var(--err)}
+summary{cursor:pointer;padding:10px 0;color:var(--blue)}
+summary:hover{background:var(--hover)}
+details{border-bottom:1px solid var(--line)}
+section{margin:26px 0} .row{display:grid;grid-template-columns:2fr repeat(3,1fr);text-align:right;gap:8px;align-items:center;overflow-wrap:anywhere}
+.row span:first-child{text-align:left}summary.row{color:inherit;padding:17px 0}
+summary.row span:first-child{color:var(--blue)}summary.row span:first-child:before{content:'› ';font-weight:bold}
+details[open]>summary.row span:first-child:before{content:'⌄ '}
+@media(max-width:540px){body{margin:18px auto;padding:0 12px;font-size:14px}.row{grid-template-columns:1.6fr 1fr 1fr 1fr;gap:4px;font-size:13px}}
+</style>
+<main>
+<small>Drink the Ocean</small>
+<h1>下一笔钱花在哪？</h1>
+<p id="status"></p>
+<form id="state">
+<div id="basic" class="grid"></div>
+<details id="edit"><summary>填写升级等级、帮手数量和游玩习惯</summary>
+<div class="grid" id="up"></div>
+<strong>已有帮手数量</strong><div class="grid" id="crew"></div>
+<strong>收益估算</strong><p>往返只算走路。挂机时把主动时间填为 0。其他倍率为黄金、收藏等加成的乘积，厕所单独计算。</p>
+<div class="grid" id="extra"></div>
+</details>
+</form>
+<div id="error" role="alert"></div>
+<section id="results">
+<h2 id="best" aria-live="polite"></h2>
+<div id="why"></div>
+<small class="row"><span>点开看算法</span><span>首笔价格</span><span>增量升/秒</span><span>路线回本</span></small>
+<div id="list"></div>
+</section>
+<div id="tips"></div>
+<details><summary>排名怎么算？</summary>
+<p>按产出翻倍次数除以从现在到回本的秒数排序。总时间包括攒钱和买入后回本两段。没有收入时，只比较买得起的项目，按新增产出除以回本时间排序。每行都从同一进度出发，买完请更新进度再比较。</p>
+<p>亲自喝水按持续按住计算。每趟容量除以含暴击的平均每口水量，至少算一口，再按口速换算时间，加上往返和 1 秒冲水。最后一口溢出、移动路线和随机暴击会影响结果。</p>
+<p>帮手按整组产出差计算，连买每次涨价 14%。默认满勤，可按实际情况调整。同类帮手和各项手动科技各自逐级模拟到目标等级，列表各只列首笔。未模拟临时增益、冲水奖金、探索、重置和跨类交替购买。商店价格可能有显示舍入。</p>
+</details>
+</main>
+<script src="engine.js"></script>
+<script>
+const el=id=>document.getElementById(id)
+const key='ocean.v1'
+let saved={}
+try{saved=JSON.parse(localStorage.getItem(key))||{}}catch{}
+function field(area,id,label,initial=0,max=1e30,options=null,step=1,min=0){
+  const box=document.createElement('label')
+  box.textContent=label
+  const input=document.createElement(options?'select':'input')
+  if(options) options.forEach((x,i)=>input.add(new Option(x,i)))
+  else Object.assign(input,{type:'number',min,max,step,required:true})
+  input.name=id
+  input.value=saved[id]??initial
+  box.append(input)
+  el(area).append(box)
+}
+field('basic','money','当前余额',0,1e45,null,'any')
+field('basic','tool','当前工具',0,0,tools)
+field('basic','wc','已修厕所数',0,8)
+field('basic','crewOpen','帮手商店',1,0,['未开放','已开放'])
+field('basic','toolOpen','工具商店',1,0,['未开放','已开放'])
+upgrades.forEach(([id,name,max])=>field('up',id,name,0,max))
+helpers.forEach((name,i)=>field('crew','n'+i,name,0,1000))
+field('extra','walk','往返秒数',4.5,3600,null,'any')
+field('extra','active','主动时间 %',100,100,null,'any')
+field('extra','work','帮手工作时间 %',100,100,null,'any')
+field('extra','mult','其他倍率',1,1e30,null,'any',1)
+field('extra','sale','商店七折',0,0,['未生效','生效中'])
+const duration=t=>t<60?fmt(t)+' 秒':t<3600?fmt(t/60)+' 分':t<86400?fmt(t/3600)+' 小时':fmt(t/86400)+' 天'
+function render(change=false){
+  el('results').hidden=true
+  el('tips').replaceChildren()
+  el('error').textContent=''
+  for(const input of el('state').elements){
+    if(!input.validity.valid){
+      el('error').textContent=input.parentNode.firstChild.textContent+' 请填写 '+input.min+' 至 '+input.max+(input.step==='1'?' 的整数':' 的数值')
+      return
+    }
+  }
+  const s=Object.fromEntries(Array.from(new FormData(el('state')),([k,v])=>[k,Number(v)]))
+  let result
+  try{result=calculate(s)}catch(e){el('error').textContent=e.message;return}
+  if(change){
+    try{localStorage.setItem(key,JSON.stringify(s));el('status').textContent='已在本机保存手填进度。购买后请同步更新余额、数量和等级。'}
+    catch{el('status').textContent='浏览器未允许保存，关闭后需重新填写。'}
+  }
+  const {rows,notes}=result
+  el('results').hidden=false
+  const items=rows.slice(0,10)
+  const top=items[0]
+  el('best').textContent=top?(top.wait?'等 '+duration(top.wait)+' 再买':'先买')+top.name:'暂无可行的增产项'
+  el('why').textContent=top?top.why+' 从现在算约 '+duration(top.seconds)+' 回本。':'请核对收入、余额和商店状态。'
+  el('list').replaceChildren()
+  for(const row of items){
+    const d=document.createElement('details'), summary=document.createElement('summary')
+    summary.className='row'
+    for(const v of [(row.wait?'等 '+duration(row.wait)+' · ':'')+row.name,fmt(row.cost), '+'+fmt(row.gain),duration(row.seconds)]){
+      const span=document.createElement('span');span.textContent=v;summary.append(span)
+    }
+    const p=document.createElement('p')
+    p.textContent=row.why+(row.wait?' 等待 '+duration(row.wait)+'，':'')+'首笔买入后约 '+duration(row.payback)+' 回本。'
+    d.append(summary,p);el('list').append(d)
+  }
+  for(const text of notes){const p=document.createElement('p');p.textContent=text;el('tips').append(p)}
+}
+el('status').textContent=saved.money===undefined?'默认按初始等级、商店已开放估算。请按 Tab 核对并填写进度，不会读取存档。':'已恢复上次手填进度，请核对游戏内数值。'
+el('state').oninput=()=>render(true)
+el('state').onsubmit=e=>e.preventDefault()
+render()
+</script>
+</html>
+
