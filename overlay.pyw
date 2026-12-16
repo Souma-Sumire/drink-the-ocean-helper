@@ -263,7 +263,7 @@ class Panel(QWidget):
         data=result.toVariant()
         self.rate=data['rate']
         self.income=data['income']
-        self.rows=data['rows'][:1 if self.fold.isChecked() else 10]
+        self.rows=data['rows'][:1] if self.fold.isChecked() else data['rows']
         measured=self.real_income()
         if measured is not None:
             for row in self.rows:
@@ -341,7 +341,7 @@ class Panel(QWidget):
             rh=self.reason.heightForWidth(self.width()-20)
             self.reason.setFixedHeight(rh)
             space-=rh+6
-        self.items.setFixedHeight(min(43*len(self.rows),max(48,space)))
+        self.items.setFixedHeight(min(43*min(5,len(self.rows)),max(48,space)))
         self.layout().activate()
         self.adjustSize()
         if self.isVisible() and self.y()+self.height()>area.bottom():

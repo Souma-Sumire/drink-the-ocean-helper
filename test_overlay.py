@@ -47,7 +47,7 @@ if __name__ == '__main__':
                  mult=1,training=0,discount=0,money=0,uptime=[1]*13)
     fixture.update({'n'+str(i):int(i==0) for i in range(13)})
     panel.update_state(fixture)
-    assert len(panel.rows)==10
+    assert len(panel.rows)>10 and panel.items.height()==43*5
     i=next(i for i,r in enumerate(panel.rows) if r['key']=='melt')
     panel.toggle_detail(panel.items.item(i))
     assert '追平' in panel.reason.text()
